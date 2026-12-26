@@ -4,6 +4,7 @@
 #include "util.h"
 #include <iostream>
 #include <cstdlib>
+#include <algorithm>
 
 using namespace std;
 
@@ -11,37 +12,73 @@ const int ROWS = 20, COLS = 20, CELL = 40;
 const int BOARD_X = 20, BOARD_Y = 20;
 const int VIEW_W = 840, VIEW_H = 840;
 
-float taxiX = BOARD_X;
-float taxiY = BOARD_Y + (ROWS - 1) * CELL;
+int board[ROWS][COLS]; // 0 road, 1 building, 2 tree
+int taxiRow = 0, taxiCol = 0;
+
+// Returns the x pixel of the left edge of column c.
+int colToX(int c)
+{
+    return BOARD_X + c * CELL;
+}
+
+// Returns the y pixel of the bottom edge of row r.
+// Row 0 is at the top, but OpenGL's y starts at the bottom, so it is flipped.
+int rowToY(int r)
+{
+    return BOARD_Y + (ROWS - 1 - r) * CELL;
+}
+
+// True if (r, c) is inside the board and is road (value 0).
+bool isRoad(int r, int c)
+{
+    return r >= 0 && r < ROWS && c >= 0 && c < COLS && board[r][c] == 0;
+}
+
+// True if (r, c) is inside the board and is a tree (value 2).
+bool isTree(int r, int c)
+{
+    return r >= 0 && r < ROWS && c >= 0 && c < COLS && board[r][c] == 2;
+}
+
+// TEMP: purely random map, can wall the taxi in. Replace with proper blocks.
+void generateBoard()
+{
+    for (int r = 0; r < ROWS; r++)
+        for (int c = 0; c < COLS; c++)
+            board[r][c] = (rand() % 100 < 22) ? 1 + rand() % 2 : 0;
+    board[0][0] = 0;
+}
 
 void GameDisplay()
 {
-    glClearColor(0.1, 0.1, 0.1, 1);
     glClear(GL_COLOR_BUFFER_BIT);
     for (int r = 0; r < ROWS; r++)
         for (int c = 0; c < COLS; c++)
-            DrawSquare(BOARD_X + c * CELL, BOARD_Y + r * CELL, CELL - 1, colors[GRAY]);
-    DrawSquare(taxiX + 4, taxiY + 4, CELL - 8, colors[YELLOW]); // placeholder taxi
+            DrawSquare(colToX(c), rowToY(r), CELL - 1,
+                       colors[board[r][c] == 0 ? GRAY : board[r][c] == 1 ? BLUE
+                                                                         : DARK_GREEN]);
+    DrawSquare(colToX(taxiCol) + 4, rowToY(taxiRow) + 4, CELL - 8, colors[YELLOW]);
     glutSwapBuffers();
 }
 
 void NonPrintableKeys(int key, int x, int y)
 {
-    float nx = taxiX, ny = taxiY;
+    int r = taxiRow, c = taxiCol;
     if (key == GLUT_KEY_UP)
-        ny += CELL;
+        r--;
     if (key == GLUT_KEY_DOWN)
-        ny -= CELL;
+        r++;
     if (key == GLUT_KEY_LEFT)
-        nx -= CELL;
+        c--;
     if (key == GLUT_KEY_RIGHT)
-        nx += CELL;
-    if (nx >= BOARD_X && nx < BOARD_X + COLS * CELL && ny >= BOARD_Y && ny < BOARD_Y + ROWS * CELL)
+        c++;
+    if (isRoad(r, c))
     {
-        taxiX = nx;
-        taxiY = ny;
+        taxiRow = r;
+        taxiCol = c;
     }
-    cout << "taxi: " << taxiX << ", " << taxiY << endl; // debug
+    else
+        cout << "blocked at " << r << "," << c << endl; // debug
     glutPostRedisplay();
 }
 
@@ -49,6 +86,12 @@ void PrintableKeys(unsigned char key, int x, int y)
 {
     if (key == 27)
         exit(0);
+    if (key == 'r') // testing: new map
+    {
+        generateBoard();
+        taxiRow = taxiCol = 0;
+    }
+    glutPostRedisplay();
 }
 
 void SetCanvasSize(int w, int h)
@@ -62,6 +105,8 @@ void SetCanvasSize(int w, int h)
 
 int main(int argc, char *argv[])
 {
+    InitRandomizer();
+    generateBoard();
     glutInit(&argc, argv);
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA);
     glutInitWindowSize(VIEW_W, VIEW_H);
