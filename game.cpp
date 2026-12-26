@@ -4,16 +4,26 @@
 #include "util.h"
 #include <iostream>
 #include <cstdlib>
+#include <string>
+#include <cmath>
 #include <algorithm>
 
 using namespace std;
 
 const int ROWS = 20, COLS = 20, CELL = 40;
 const int BOARD_X = 20, BOARD_Y = 20;
-const int VIEW_W = 840, VIEW_H = 840;
+const int VIEW_W = 1020, VIEW_H = 840;
+const int NUM_BLOCKED = ROWS * COLS * 28 / 100;
+const int TREE_CHANCE = 40;
 
 int board[ROWS][COLS]; // 0 road, 1 building, 2 tree
 int taxiRow = 0, taxiCol = 0;
+int score = 0, drops = 0;
+bool hasPassenger = false;
+int destRow = -1, destCol = -1;
+const int NUM_PASS = 4;
+int passRow[NUM_PASS], passCol[NUM_PASS];
+bool passAlive[NUM_PASS];
 
 // Returns the x pixel of the left edge of column c.
 int colToX(int c)
@@ -40,13 +50,107 @@ bool isTree(int r, int c)
     return r >= 0 && r < ROWS && c >= 0 && c < COLS && board[r][c] == 2;
 }
 
-// TEMP: purely random map, can wall the taxi in. Replace with proper blocks.
+// Builds a random map (0 = road, 1 = building, 2 = tree):
+//   1. randomly varies the sizes of a 3x3 grid of building blocks,
+//   2. places the blocks with 2-cell wide roads between them,
+//   3. adds short buildings along the four edges,
+//   4. opens random cells next to roads until only NUM_BLOCKED are blocked,
+//   5. turns some of the blocked cells into trees.
 void generateBoard()
 {
+    int height[3] = {3, 4, 3};  // heights of the 3 rows of blocks
+    int width[3] = {3, 4, 3};   // widths of the 3 columns of blocks
+    for (int k = 0; k < 2; k++) // shuffle the sizes twice
+    {
+        int a = rand() % 3, b = rand() % 3; // pick two blocks
+        if (height[a] < 5 && height[b] > 2) // keep sizes between 2 and 5
+        {
+            height[a]++; // one gets taller
+            height[b]--; // the other gets shorter, total stays the same
+        }
+        a = rand() % 3;
+        b = rand() % 3;
+        if (width[a] < 5 && width[b] > 2) // same idea for widths
+        {
+            width[a]++;
+            width[b]--;
+        }
+    }
+
     for (int r = 0; r < ROWS; r++)
         for (int c = 0; c < COLS; c++)
-            board[r][c] = (rand() % 100 < 22) ? 1 + rand() % 2 : 0;
-    board[0][0] = 0;
+            board[r][c] = 0; // turn it into road
+
+    int blocked = 0; // counts non-road cells
+    int top = 3;     // first block starts at row 3
+    for (int i = 0; i < 3; i++)
+    {
+        int left = 3; // first block starts at column 3
+        for (int j = 0; j < 3; j++)
+        {
+            for (int r = top; r < top + height[i]; r++)
+            {
+                for (int c = left; c < left + width[j]; c++)
+                {
+                    board[r][c] = 1; // place a building
+                    blocked++;
+                }
+            }
+            left += width[j] + 2; // skip the block plus a 2-cell road
+        }
+        top += height[i] + 2; // move down past the block and road
+    }
+
+    for (int side = 0; side < 4; side++) // 0 top, 1 bottom, 2 left, 3 right
+    {
+        int pos = 2; // position along that edge
+        while (pos < COLS - 2)
+        {
+            int length = 1 + rand() % 3; // building strip of 1 to 3 cells
+            for (int k = 0; k < length && pos < COLS - 2; k++, pos++)
+            {
+                int r = (side == 0) ? 0 : (side == 1) ? ROWS - 1
+                                                      : pos;
+                int c = (side == 2) ? 0 : (side == 3) ? COLS - 1
+                                                      : pos;
+                board[r][c] = 1; // place a building
+                blocked++;
+            }
+            pos += 2 + rand() % 2; // gap of 2 or 3 cells
+        }
+    }
+
+    while (blocked > NUM_BLOCKED) // open cells until the target is reached
+    {
+        int r = 1 + rand() % (ROWS - 2); // random cell, not on the edge
+        int c = 1 + rand() % (COLS - 2);
+        bool opensUp = false;                   // will it join an existing road?
+        for (int dr = -1; dr <= 1; dr += 2)     // check above and below
+            for (int dc = -1; dc <= 1; dc += 2) // check left and right
+                if (isRoad(r + dr, c) && isRoad(r, c + dc) && isRoad(r + dr, c + dc))
+                    opensUp = true; // it would connect to the road network
+
+        if (board[r][c] != 0 && opensUp) // only open blocked, connected cells
+        {
+            board[r][c] = 0; // turn it into road
+            blocked--;       // one fewer blocked cell
+        }
+    }
+
+    for (int r = 0; r < ROWS; r++)
+        for (int c = 0; c < COLS; c++)
+            if (board[r][c] != 0 && rand() % 100 < TREE_CHANCE) // random blocked cells
+                board[r][c] = 2;                                // become trees
+}
+
+// picks a random road cell (not the start)
+void pickFreeRoad(int &r, int &c)
+{
+    do
+    {
+        r = rand() % ROWS;
+        c = rand() % COLS;
+    } while (!isRoad(r, c) || (r == 0 && c == 0));
 }
 
 void GameDisplay()
@@ -57,7 +161,14 @@ void GameDisplay()
             DrawSquare(colToX(c), rowToY(r), CELL - 1,
                        colors[board[r][c] == 0 ? GRAY : board[r][c] == 1 ? BLUE
                                                                          : DARK_GREEN]);
+    if (hasPassenger)
+        DrawSquare(colToX(destCol), rowToY(destRow), CELL - 1, colors[LIME_GREEN]);
+    for (int i = 0; i < NUM_PASS; i++)
+        if (passAlive[i])
+            DrawSquare(colToX(passCol[i]) + 10, rowToY(passRow[i]) + 10, CELL - 20, colors[RED]);
     DrawSquare(colToX(taxiCol) + 4, rowToY(taxiRow) + 4, CELL - 8, colors[YELLOW]);
+    DrawString(840, 760, "Score: " + to_string(score), colors[GREEN]);
+    DrawString(840, 720, "Drops: " + to_string(drops), colors[WHITE]);
     glutSwapBuffers();
 }
 
@@ -77,8 +188,6 @@ void NonPrintableKeys(int key, int x, int y)
         taxiRow = r;
         taxiCol = c;
     }
-    else
-        cout << "blocked at " << r << "," << c << endl; // debug
     glutPostRedisplay();
 }
 
@@ -86,11 +195,31 @@ void PrintableKeys(unsigned char key, int x, int y)
 {
     if (key == 27)
         exit(0);
-    if (key == 'r') // testing: new map
+    if (key == ' ' && !hasPassenger)
     {
-        generateBoard();
-        taxiRow = taxiCol = 0;
+        for (int i = 0; i < NUM_PASS; i++)
+            if (passAlive[i] && abs(passRow[i] - taxiRow) + abs(passCol[i] - taxiCol) <= 1)
+            {
+                passAlive[i] = false;
+                hasPassenger = true;
+                pickFreeRoad(destRow, destCol);
+                break;
+            }
     }
+    else if (key == ' ' && taxiRow == destRow && taxiCol == destCol)
+    {
+        hasPassenger = false;
+        score += 10;
+        drops++;
+        for (int i = 0; i < NUM_PASS; i++)
+            if (!passAlive[i])
+            {
+                pickFreeRoad(passRow[i], passCol[i]);
+                passAlive[i] = true;
+                break;
+            }
+    }
+    cout << "passenger=" << hasPassenger << " score=" << score << endl; // debug
     glutPostRedisplay();
 }
 
@@ -107,6 +236,11 @@ int main(int argc, char *argv[])
 {
     InitRandomizer();
     generateBoard();
+    for (int i = 0; i < NUM_PASS; i++)
+    {
+        pickFreeRoad(passRow[i], passCol[i]);
+        passAlive[i] = true;
+    }
     glutInit(&argc, argv);
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA);
     glutInitWindowSize(VIEW_W, VIEW_H);
