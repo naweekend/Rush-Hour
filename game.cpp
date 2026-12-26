@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <string>
 #include <cmath>
+#include <fstream>
 #include <algorithm>
 
 using namespace std;
@@ -18,7 +19,13 @@ const int TREE_CHANCE = 40;
 
 int board[ROWS][COLS]; // 0 road, 1 building, 2 tree
 int taxiRow = 0, taxiCol = 0;
-int score = 0, drops = 0;
+int score = 0, drops = 0, ticks = 0;
+int screen = 0; // 0 menu, 1 scores, 2 taxi, 3 name, 4 game, 5 over
+string playerName = "";
+bool isYellowTaxi = true;
+string topNames[5];
+int topScores[5];
+int topCount = 0;
 bool hasPassenger = false;
 int destRow = -1, destCol = -1;
 const int NUM_PASS = 4;
@@ -231,23 +238,95 @@ void moveCars()
     }
 }
 
+// Reads up to 5 "name score" pairs from highscores.txt.
+// If the file does not exist, the list stays empty.
+void loadScores()
+{
+    topCount = 0;                                                            // start with an empty list
+    ifstream fin("highscores.txt");                                          // open the score file
+    while (topCount < 5 && fin >> topNames[topCount] >> topScores[topCount]) // read until 5 entries or end of file
+    {
+        topCount++; // one more entry read
+    }
+    fin.close(); // close the file
+}
+
+// Adds the current score to the list if there is room or it beats the 5th place,
+// sorts the list from highest to lowest, and writes it back to the file.
+void saveScore()
+{
+    string name = playerName == "" ? "Player" : playerName; // default name if left blank
+
+    if (topCount < 5) // list still has space
+    {
+        topNames[topCount] = name;
+        topScores[topCount] = score;
+        topCount++;
+    }
+    else if (score > topScores[4]) // list full: replace last place if beaten
+    {
+        topNames[4] = name;
+        topScores[4] = score;
+    }
+
+    for (int i = 0; i < topCount; i++) // go through the list
+    {
+        for (int j = i + 1; j < topCount; j++) // compare with the entries after it
+        {
+            if (topScores[j] > topScores[i]) // bigger score should be higher
+            {
+                swap(topScores[i], topScores[j]); // swap the scores
+                swap(topNames[i], topNames[j]);   // keep names matched to scores
+            }
+        }
+    }
+
+    ofstream fout("highscores.txt");   // overwrite the file
+    for (int i = 0; i < topCount; i++) // go through the list
+    {
+        fout << topNames[i] << " " << topScores[i] << "\n";
+    }
+    fout.close(); // save and close
+}
+
+void startNewGame()
+{
+    generateBoard();
+    score = drops = ticks = 0;
+    taxiRow = taxiCol = 0;
+    hasPassenger = false;
+    numCars = 0; // FIXME: leaks the old arrays
+    for (int i = 0; i < NUM_PASS; i++)
+    {
+        pickFreeRoad(passRow[i], passCol[i]);
+        passAlive[i] = true;
+    }
+    for (int i = 0; i < 4; i++)
+        addCar();
+}
+
 void Timer(int unused)
 {
-    static int ticks = 0;
-    if (++ticks % 4 == 0)
-        moveCars();
+    if (screen == 4)
+    {
+        if (++ticks % 4 == 0)
+            moveCars();
+        if (ticks >= 1800)
+        {
+            saveScore();
+            screen = 5;
+        }
+    }
     glutPostRedisplay();
     glutTimerFunc(100, Timer, 0);
 }
 
-void GameDisplay()
+void drawGame()
 {
-    glClear(GL_COLOR_BUFFER_BIT);
     for (int r = 0; r < ROWS; r++)
         for (int c = 0; c < COLS; c++)
             DrawSquare(colToX(c), rowToY(r), CELL - 1,
-                       colors[board[r][c] == 0 ? GRAY : board[r][c] == 1 ? BLUE
-                                                                         : DARK_GREEN]);
+                       colors[board[r][c] == 0 ? GRAY : board[r][c] == 1 ? BLUE : DARK_GREEN]);
     if (hasPassenger)
         DrawSquare(colToX(destCol), rowToY(destRow), CELL - 1, colors[LIME_GREEN]);
     for (int i = 0; i < NUM_PASS; i++)
@@ -258,20 +337,61 @@ void GameDisplay()
     DrawSquare(colToX(taxiCol) + 4, rowToY(taxiRow) + 4, CELL - 8, colors[YELLOW]);
     DrawString(840, 760, "Score: " + to_string(score), colors[GREEN]);
     DrawString(840, 720, "Drops: " + to_string(drops), colors[WHITE]);
+}
+
+void GameDisplay()
+{
+    glClear(GL_COLOR_BUFFER_BIT);
+    if (screen == 0) // main menu
+    {
+        DrawString(380, 550, "RUSH HOUR", colors[YELLOW]);
+        DrawString(350, 480, "1. Start Game", colors[WHITE]);
+        DrawString(350, 430, "2. Leaderboard", colors[WHITE]);
+        DrawString(350, 380, "ESC. Exit", colors[WHITE]);
+    }
+    else if (screen == 1) // leaderboard
+    {
+        DrawString(380, 620, "TOP 5 SCORES", colors[YELLOW]);
+        for (int i = 0; i < topCount; i++)
+        {
+            DrawString(360, 550 - i * 40,
+                       to_string(i + 1) + ". " + topNames[i] + " - " + to_string(topScores[i]),
+                       colors[WHITE]);
+        }
+        DrawString(350, 300, "Press B for Menu", colors[CYAN]);
+    }
+    else if (screen == 2) // taxi choice
+    {
+        DrawString(360, 550, "CHOOSE TAXI", colors[YELLOW]);
+        DrawString(360, 490, "1. Yellow (Faster)", colors[YELLOW]);
+        DrawString(360, 440, "2. Red", colors[RED]);
+        DrawString(360, 390, "3. Random", colors[CYAN]);
+    }
+    else if (screen == 3) // name entry
+    {
+        DrawString(360, 550, "ENTER NAME: " + playerName + "_", colors[WHITE]);
+        DrawString(360, 480, "Press ENTER to start", colors[CYAN]);
+    }
+    else if (screen == 4)
+        drawGame();
+    else
+    {
+        DrawString(380, 550, score >= 100 ? "YOU WIN!" : "GAME OVER", colors[YELLOW]);
+        DrawString(380, 490, "Score: " + to_string(score), colors[WHITE]);
+        DrawString(380, 430, "Press M for Menu", colors[CYAN]);
+    }
     glutSwapBuffers();
 }
 
 void NonPrintableKeys(int key, int x, int y)
 {
+    if (screen != 4)
+        return;
     int r = taxiRow, c = taxiCol;
-    if (key == GLUT_KEY_UP)
-        r--;
-    if (key == GLUT_KEY_DOWN)
-        r++;
-    if (key == GLUT_KEY_LEFT)
-        c--;
-    if (key == GLUT_KEY_RIGHT)
-        c++;
+    if (key == GLUT_KEY_UP) r--;
+    if (key == GLUT_KEY_DOWN) r++;
+    if (key == GLUT_KEY_LEFT) c--;
+    if (key == GLUT_KEY_RIGHT) c++;
     if (isCar(r, c, numCars))
         score -= 2; // TODO: different penalty per taxi colour
     else if (isRoad(r, c))
@@ -286,7 +406,59 @@ void PrintableKeys(unsigned char key, int x, int y)
 {
     if (key == 27)
         exit(0);
-    if (key == ' ' && !hasPassenger)
+    if (screen == 0) // main menu
+    {
+        if (key == '1')
+        {
+            screen = 2;
+        }
+        if (key == '2')
+        {
+            loadScores(); // refresh before showing
+            screen = 1;
+        }
+    }
+    else if (screen == 1 && (key == 'b' || key == 'B')) // leaderboard: back to menu
+    {
+        screen = 0;
+    }
+    else if (screen == 2) // taxi selection
+    {
+        if (key == '1')
+        {
+            isYellowTaxi = true;
+            screen = 3;
+        }
+        if (key == '2')
+        {
+            isYellowTaxi = false;
+            screen = 3;
+        }
+        if (key == '3')
+        {
+            isYellowTaxi = (rand() % 2 == 0); // random: 50/50
+            screen = 3;
+        }
+    }
+    else if (screen == 3) // name entry
+    {
+        if (key == 13) // Enter key
+        {
+            startNewGame(); // set up and play
+            screen = 4;
+        }
+        else if (key == 8 && !playerName.empty()) // Backspace
+        {
+            playerName.pop_back(); // delete last letter
+        }
+        else if (key >= 32 && key <= 126 && playerName.size() < 10) // normal character, max 10
+        {
+            playerName += key; // add it to the name
+        }
+    }
+    else if (screen == 5 && key == 'm')
+        screen = 0;
+    else if (screen == 4 && key == ' ' && !hasPassenger)
     {
         for (int i = 0; i < NUM_PASS; i++)
             if (passAlive[i] && abs(passRow[i] - taxiRow) + abs(passCol[i] - taxiCol) <= 1)
@@ -297,7 +469,7 @@ void PrintableKeys(unsigned char key, int x, int y)
                 break;
             }
     }
-    else if (key == ' ' && taxiRow == destRow && taxiCol == destCol)
+    else if (screen == 4 && key == ' ' && taxiRow == destRow && taxiCol == destCol)
     {
         hasPassenger = false;
         score += 10;
@@ -327,14 +499,7 @@ void SetCanvasSize(int w, int h)
 int main(int argc, char *argv[])
 {
     InitRandomizer();
-    generateBoard();
-    for (int i = 0; i < NUM_PASS; i++)
-    {
-        pickFreeRoad(passRow[i], passCol[i]);
-        passAlive[i] = true;
-    }
-    for (int i = 0; i < 4; i++)
-        addCar();
+    loadScores();
     glutInit(&argc, argv);
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA);
     glutInitWindowSize(VIEW_W, VIEW_H);
