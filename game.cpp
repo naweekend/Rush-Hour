@@ -25,6 +25,13 @@ const int NUM_PASS = 4;
 int passRow[NUM_PASS], passCol[NUM_PASS];
 bool passAlive[NUM_PASS];
 
+int numCars = 0;
+int *carRow = nullptr, *carCol = nullptr, *carDir = nullptr;
+const int DIR_ROW[4] = {-1, 0, 1, 0};
+const int DIR_COL[4] = {0, -1, 0, 1};
+
+bool isPassenger(int r, int c, int count = NUM_PASS);
+
 // Returns the x pixel of the left edge of column c.
 int colToX(int c)
 {
@@ -143,14 +150,94 @@ void generateBoard()
                 board[r][c] = 2;                                // become trees
 }
 
-// picks a random road cell (not the start)
+// Grows a dynamic int array by one: makes a bigger array, copies the old values,
+// deletes the old array and points arr to the new one.
+void growArray(int *&arr, int size)
+{
+    int *bigger = new int[size + 1]; // new array with one extra slot
+    for (int i = 0; i < size; i++)
+        bigger[i] = arr[i]; // copy old values
+    delete[] arr;           // free the old memory
+    arr = bigger;           // point to the new array
+}
+
+// True if any of the first 'count' cars is at (r, c).
+bool isCar(int r, int c, int count)
+{
+    for (int i = 0; i < count; i++) // check each car
+    {
+        if (carRow[i] == r && carCol[i] == c)
+        {
+            return true;
+        }
+    }
+    return false; // no car on this cell
+}
+
+// True if any of the first 'count' passengers is still waiting at (r, c).
+bool isPassenger(int r, int c, int count)
+{
+    for (int i = 0; i < count; i++) // check each passenger slot
+    {
+        if (passAlive[i] && passRow[i] == r && passCol[i] == c)
+        {
+            return true;
+        }
+    }
+    return false; // nobody waiting here
+}
+
 void pickFreeRoad(int &r, int &c)
 {
     do
     {
         r = rand() % ROWS;
         c = rand() % COLS;
-    } while (!isRoad(r, c) || (r == 0 && c == 0));
+    } while (!isRoad(r, c) || (r == 0 && c == 0) || isCar(r, c, numCars));
+}
+
+void addCar()
+{
+    int r, c;
+    pickFreeRoad(r, c);
+    growArray(carRow, numCars);
+    growArray(carCol, numCars);
+    growArray(carDir, numCars);
+    carRow[numCars] = r;
+    carCol[numCars] = c;
+    carDir[numCars] = rand() % 4;
+    numCars++;
+}
+
+// cars jump one cell at a time for now (TODO: smooth movement)
+void moveCars()
+{
+    for (int i = 0; i < numCars; i++)
+    {
+        int r = carRow[i] + DIR_ROW[carDir[i]];
+        int c = carCol[i] + DIR_COL[carDir[i]];
+        if (r == taxiRow && c == taxiCol)
+        {
+            score -= 2;
+            carDir[i] = (carDir[i] + 2) % 4;
+        }
+        else if (isRoad(r, c) && !isPassenger(r, c))
+        {
+            carRow[i] = r;
+            carCol[i] = c;
+        }
+        else
+            carDir[i] = rand() % 4;
+    }
+}
+
+void Timer(int unused)
+{
+    static int ticks = 0;
+    if (++ticks % 4 == 0)
+        moveCars();
+    glutPostRedisplay();
+    glutTimerFunc(100, Timer, 0);
 }
 
 void GameDisplay()
@@ -166,6 +253,8 @@ void GameDisplay()
     for (int i = 0; i < NUM_PASS; i++)
         if (passAlive[i])
             DrawSquare(colToX(passCol[i]) + 10, rowToY(passRow[i]) + 10, CELL - 20, colors[RED]);
+    for (int i = 0; i < numCars; i++)
+        DrawSquare(colToX(carCol[i]) + 6, rowToY(carRow[i]) + 6, CELL - 12, colors[ORANGE]);
     DrawSquare(colToX(taxiCol) + 4, rowToY(taxiRow) + 4, CELL - 8, colors[YELLOW]);
     DrawString(840, 760, "Score: " + to_string(score), colors[GREEN]);
     DrawString(840, 720, "Drops: " + to_string(drops), colors[WHITE]);
@@ -183,7 +272,9 @@ void NonPrintableKeys(int key, int x, int y)
         c--;
     if (key == GLUT_KEY_RIGHT)
         c++;
-    if (isRoad(r, c))
+    if (isCar(r, c, numCars))
+        score -= 2; // TODO: different penalty per taxi colour
+    else if (isRoad(r, c))
     {
         taxiRow = r;
         taxiCol = c;
@@ -211,6 +302,8 @@ void PrintableKeys(unsigned char key, int x, int y)
         hasPassenger = false;
         score += 10;
         drops++;
+        if (drops % 2 == 0)
+            addCar();
         for (int i = 0; i < NUM_PASS; i++)
             if (!passAlive[i])
             {
@@ -219,7 +312,6 @@ void PrintableKeys(unsigned char key, int x, int y)
                 break;
             }
     }
-    cout << "passenger=" << hasPassenger << " score=" << score << endl; // debug
     glutPostRedisplay();
 }
 
@@ -241,6 +333,8 @@ int main(int argc, char *argv[])
         pickFreeRoad(passRow[i], passCol[i]);
         passAlive[i] = true;
     }
+    for (int i = 0; i < 4; i++)
+        addCar();
     glutInit(&argc, argv);
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGBA);
     glutInitWindowSize(VIEW_W, VIEW_H);
@@ -249,6 +343,7 @@ int main(int argc, char *argv[])
     glutDisplayFunc(GameDisplay);
     glutSpecialFunc(NonPrintableKeys);
     glutKeyboardFunc(PrintableKeys);
+    glutTimerFunc(100, Timer, 0);
     glutMainLoop();
     return 0;
 }
